@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -50,6 +51,34 @@ pub fn parse_allowed_subscription(s: &str) -> anyhow::Result<RegisteredQuery> {
         name: name.to_string(),
         query: trimmed.to_string(),
     })
+}
+
+/// Parses the allowed-subscriptions lines out of a file's contents.
+///
+/// Each non-blank line is treated as a query string with the same syntax accepted by
+/// `--allow-subscription`. Blank lines and lines whose first non-whitespace character
+/// is `#` are ignored, so a queries file can be commented for documentation purposes.
+fn parse_allowed_subscriptions_lines(contents: &str) -> Vec<&str> {
+    contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect()
+}
+
+/// Reads a file passed via `--allow-subscriptions FILE` and returns the query strings it
+/// contains, in the same format accepted by `--allow-subscription`, one per line.
+pub fn read_allowed_subscriptions_file(path: &Path) -> anyhow::Result<Vec<String>> {
+    let contents = std::fs::read_to_string(path).map_err(|error| {
+        anyhow::anyhow!(
+            "failed to read allowed-subscriptions file {}: {error}",
+            path.display()
+        )
+    })?;
+    Ok(parse_allowed_subscriptions_lines(&contents)
+        .into_iter()
+        .map(str::to_string)
+        .collect())
 }
 
 /// Parses a `Name=Secs` string into a query name and TTL in seconds.
@@ -356,4 +385,65 @@ fn cleanup_watcher(manager: &QuerySubscriptionManager, key: &SubscriptionKey) {
     let mut watchers = manager.watchers.lock().unwrap();
     watchers.remove(key);
     debug!(name = %key.name, "watcher cleaned up");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_allowed_subscription() {
+        let parsed =
+            parse_allowed_subscription("query CounterValue { getCounter { value } }").unwrap();
+        assert_eq!(parsed.name, "CounterValue");
+        assert_eq!(parsed.query, "query CounterValue { getCounter { value } }");
+    }
+
+    #[test]
+    fn rejects_subscription_without_name() {
+        assert!(parse_allowed_subscription("query { getCounter { value } }").is_err());
+    }
+
+    #[test]
+    fn allowed_subscriptions_lines_skips_blank_and_comment_lines() {
+        let contents = "\
+# A comment describing the first query.
+query CounterValue { getCounter { value } }
+
+  # Indented comment.
+query OtherValue { getOther { value } }
+";
+        assert_eq!(
+            parse_allowed_subscriptions_lines(contents),
+            vec![
+                "query CounterValue { getCounter { value } }",
+                "query OtherValue { getOther { value } }",
+            ],
+        );
+    }
+
+    #[test]
+    fn allowed_subscriptions_lines_empty_for_blank_file() {
+        assert!(parse_allowed_subscriptions_lines("\n  \n# only a comment\n").is_empty());
+    }
+
+    #[test]
+    fn read_allowed_subscriptions_file_reads_and_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queries.txt");
+        std::fs::write(
+            &path,
+            "# comment\nquery CounterValue { getCounter { value } }\n\n",
+        )
+        .unwrap();
+
+        let queries = read_allowed_subscriptions_file(&path).unwrap();
+        assert_eq!(queries, vec!["query CounterValue { getCounter { value } }"]);
+    }
+
+    #[test]
+    fn read_allowed_subscriptions_file_errors_on_missing_file() {
+        let missing = Path::new("/nonexistent/allow-subscriptions-file-for-tests.txt");
+        assert!(read_allowed_subscriptions_file(missing).is_err());
+    }
 }

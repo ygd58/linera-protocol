@@ -1309,6 +1309,7 @@ impl Runnable for Job {
                 read_only,
                 query_cache_size,
                 allowed_subscriptions,
+                allowed_subscriptions_files,
                 subscription_ttls,
                 pause,
             } => {
@@ -1377,6 +1378,12 @@ impl Runnable for Job {
                     query_cache_size.is_none() || !options.client_options.long_lived_services,
                     "--query-cache-size is incompatible with --long-lived-services"
                 );
+
+                let mut allowed_subscriptions = allowed_subscriptions;
+                for path in &allowed_subscriptions_files {
+                    use linera_service::query_subscription::read_allowed_subscriptions_file;
+                    allowed_subscriptions.extend(read_allowed_subscriptions_file(path)?);
+                }
 
                 let query_subscriptions = if allowed_subscriptions.is_empty() {
                     None
