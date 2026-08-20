@@ -6287,6 +6287,7 @@ name = "linera-witty-macros"
 version = "0.16.0"
 dependencies = [
  "cfg_aliases",
+ "deluxe",
  "heck 0.4.1",
  "proc-macro-error",
  "proc-macro2",

@@ -12,11 +12,7 @@ use heck::ToKebabCase;
 use proc_macro2::{Span, TokenStream};
 use proc_macro_error::abort;
 use quote::ToTokens;
-use syn::{
-    parse::{self, Parse, ParseStream},
-    punctuated::Punctuated,
-    DeriveInput, Ident, Lit, LitStr, MetaNameValue, Token,
-};
+use syn::{DeriveInput, Ident, LitStr};
 
 #[cfg(with_wit_export)]
 pub use self::specialization::Specialization;
@@ -27,66 +23,51 @@ pub fn apply_specialization_attribute(input: &mut DeriveInput) -> Specialization
     Specializations::prepare_derive_input(input)
 }
 
-/// A type representing the parameters for an attribute procedural macro.
+/// The parameters accepted by the `#[wit_import(...)]` and `#[wit_export(...)]` attribute
+/// macros.
+#[derive(Debug, Default, deluxe::ParseMetaItem)]
 pub struct AttributeParameters {
-    metadata: Punctuated<MetaNameValue, Token![,]>,
-}
-
-impl Parse for AttributeParameters {
-    fn parse(input: ParseStream) -> parse::Result<Self> {
-        Ok(AttributeParameters {
-            metadata: Punctuated::parse_terminated(input)?,
-        })
-    }
+    /// The WIT package namespace, e.g. `package = "namespace:package"`.
+    package: Option<String>,
+    /// The WIT interface name. Inferred from the annotated item's name if not provided.
+    interface: Option<String>,
 }
 
 impl AttributeParameters {
     /// Parses the attribute parameters to the attribute procedural macro.
     pub fn new(attribute_parameters: proc_macro::TokenStream) -> Self {
-        syn::parse(attribute_parameters.clone()).unwrap_or_else(|_| {
+        deluxe::parse(attribute_parameters.clone()).unwrap_or_else(|error| {
             abort!(
                 TokenStream::from(attribute_parameters),
-                r#"Failed to parse attribute parameters, expected either `root = true` \
-                or `package = "namespace:package"`"#
+                "Failed to parse attribute parameters: {}\n\
+                Expected `package = \"namespace:package\"`, optionally with \
+                `interface = \"name\"`",
+                error
             )
         })
-    }
-
-    /// Returns the string value of a parameter named `name`, if it exists.
-    pub fn parameter(&self, name: &str) -> Option<&'_ LitStr> {
-        self.metadata
-            .iter()
-            .find(|pair| pair.path.is_ident(name))
-            .map(|pair| {
-                let syn::Expr::Lit(syn::ExprLit {
-                    lit: Lit::Str(lit_str),
-                    ..
-                }) = &pair.value
-                else {
-                    abort!(&pair.value, "Expected a string literal");
-                };
-
-                lit_str
-            })
     }
 
     /// Returns the package name specified through the `package` attribute.
-    pub fn package_name(&self) -> &'_ LitStr {
-        self.parameter("package").unwrap_or_else(|| {
-            abort!(
-                Span::call_site(),
-                r#"Missing package name specifier in attribute parameters \
-                (package = "namespace:package")"#
-            )
-        })
+    pub fn package_name(&self) -> LitStr {
+        self.package.as_deref().map_or_else(
+            || {
+                abort!(
+                    Span::call_site(),
+                    r#"Missing package name specifier in attribute parameters \
+                    (package = "namespace:package")"#
+                )
+            },
+            |package| LitStr::new(package, Span::call_site()),
+        )
     }
 
     /// Returns the interface name specified through the `interface` attribute, or inferred from
     /// the `type_name`
     pub fn interface_name(&self, type_name: &Ident) -> LitStr {
-        self.parameter("interface").cloned().unwrap_or_else(|| {
-            LitStr::new(&type_name.to_string().to_kebab_case(), type_name.span())
-        })
+        self.interface.as_deref().map_or_else(
+            || LitStr::new(&type_name.to_string().to_kebab_case(), type_name.span()),
+            |interface| LitStr::new(interface, Span::call_site()),
+        )
     }
 
     /// Returns the namespace to use to prefix function names.

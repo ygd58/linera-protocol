@@ -74,7 +74,7 @@ impl<'input> WitImportGenerator<'input> {
 
         let wit_interface_name = self.parameters.interface_name(trait_name);
         let wit_interface_implementation = wit_interface::generate(
-            self.parameters.package_name(),
+            &self.parameters.package_name(),
             &wit_interface_name,
             &self.functions,
         );
